@@ -152,26 +152,29 @@ void PlotComparison(
     TLegend* legend = nullptr;
     if (quantity == 0 || quantity == 1) {
         // Drift Velocity & Townsend: Top-left
-        legend = new TLegend(0.15, 0.74, 0.35, 0.89);
+        legend = new TLegend(0.145, 0.735, 0.315, 0.895);
     } else if (quantity == 3) {
         // Effective Townsend: Bottom-right
-        legend = new TLegend(0.75, 0.16, 0.94, 0.31);
+        legend = new TLegend(0.775, 0.155, 0.945, 0.315);
     } else {
         // Attachment & Diffusions: Top-right
-        legend = new TLegend(0.75, 0.74, 0.94, 0.89);
+        legend = new TLegend(0.775, 0.735, 0.945, 0.895);
     }
 
     legend->SetBorderSize(0);
     legend->SetFillStyle(0);
-    legend->SetTextSize(0.035);
+    legend->SetTextSize(0.028);
+    legend->SetMargin(0.22);
 
-    // Clear, high-contrast solid colours so closely spaced curves stay distinct.
+    // Distinct high-contrast colours & marker styles for 5 mixtures.
     const int colors[] = {
-        TColor::GetColor("#2B7BBA"),  // Clear blue
-        TColor::GetColor("#D9534F"),  // Clear red/coral
-        TColor::GetColor("#3B9C55")   // Clear green
+        TColor::GetColor("#2B7BBA"),  // Standard: Clear blue
+        TColor::GetColor("#D9534F"),  // CO2 10%: Clear red/coral
+        TColor::GetColor("#3B9C55"),  // CO2 15%: Clear green
+        TColor::GetColor("#8E44AD"),  // HFO 10%: Purple
+        TColor::GetColor("#E67E22")   // HFO 15%: Amber/orange
     };
-    const int markerStyles[] = {20, 25, 26}; // Circle, Open Square, Open Triangle
+    const int markerStyles[] = {20, 25, 26, 21, 22};
 
     std::vector<TGraphErrors*> mainGraphs;
 
@@ -205,12 +208,13 @@ void PlotComparison(
             yErrors->data()
         );
 
-        graph->SetLineColor(colors[j % 3]);
+        const int cIdx = static_cast<int>(j % 5);
+        graph->SetLineColor(colors[cIdx]);
         graph->SetLineWidth(2);
         graph->SetLineStyle(1); // All solid lines
 
-        graph->SetMarkerColor(colors[j % 3]);
-        graph->SetMarkerStyle(markerStyles[j % 3]);
+        graph->SetMarkerColor(colors[cIdx]);
+        graph->SetMarkerStyle(markerStyles[cIdx]);
         graph->SetMarkerSize(0.75);
 
         mg->Add(graph, "LPE");
@@ -298,7 +302,6 @@ void PlotComparison(
     canvas->Modified();
     canvas->Update();
     canvas->SaveAs((filename + ".png").c_str());
-    canvas->SaveAs((filename + ".pdf").c_str());
 }
 
 int main(int argc, char* argv[]) {
@@ -313,16 +316,20 @@ int main(int argc, char* argv[]) {
     const double temperature = 293.15;
     const double numberDensity = pressure / (kB * temperature);
 
-    std::vector<TransportData> gases(3);
+    std::vector<TransportData> gases(5);
     gases[0].name = "Standard";
     gases[1].name = "CO_{2} 10%";
     gases[2].name = "CO_{2} 15%";
+    gases[3].name = "HFO 10%";
+    gases[4].name = "HFO 15%";
 
     if (!ReadCSV("rpc_transport_Standard.csv", gases[0], numberDensity)) return 1;
     if (!ReadCSV("rpc_transport_CO2_10.csv",   gases[1], numberDensity)) return 1;
     if (!ReadCSV("rpc_transport_CO2_15.csv",   gases[2], numberDensity)) return 1;
+    if (!ReadCSV("rpc_transport_HFO_10.csv",   gases[3], numberDensity)) return 1;
+    if (!ReadCSV("rpc_transport_HFO_15.csv",   gases[4], numberDensity)) return 1;
 
-    std::cout << "\nAll three CSV files loaded successfully.\n";
+    std::cout << "\nAll five CSV files loaded successfully.\n";
 
     // 1. Drift Velocity (full range, no inset needed)
     PlotComparison(
@@ -336,8 +343,8 @@ int main(int argc, char* argv[]) {
     // 2. Electron Townsend Coefficient (full range + inset on 140 - 220 Td)
     InsetConfig townsendInset;
     townsendInset.enabled = true;
-    townsendInset.padX1 = 0.15; townsendInset.padY1 = 0.34;
-    townsendInset.padX2 = 0.55; townsendInset.padY2 = 0.73;
+    townsendInset.padX1 = 0.15; townsendInset.padY1 = 0.31;
+    townsendInset.padX2 = 0.54; townsendInset.padY2 = 0.69;
     townsendInset.xMin  = 140.0; townsendInset.xMax = 220.0;
     townsendInset.yMin  = 0.0;   townsendInset.yMax = 250.0;
     townsendInset.title = "Zoom: 140 - 220 Td";
@@ -354,8 +361,8 @@ int main(int argc, char* argv[]) {
     // 3. Electron Attachment Coefficient (full range + inset on 10 - 65 Td)
     InsetConfig attachmentInset;
     attachmentInset.enabled = true;
-    attachmentInset.padX1 = 0.34; attachmentInset.padY1 = 0.25;
-    attachmentInset.padX2 = 0.93; attachmentInset.padY2 = 0.72;
+    attachmentInset.padX1 = 0.34; attachmentInset.padY1 = 0.23;
+    attachmentInset.padX2 = 0.76; attachmentInset.padY2 = 0.69;
     attachmentInset.xMin  = 10.0; attachmentInset.xMax = 65.0;
     attachmentInset.yMin  = 0.0;  attachmentInset.yMax = 36000.0;
     attachmentInset.title = "Zoom: 10 - 65 Td";
@@ -372,8 +379,8 @@ int main(int argc, char* argv[]) {
     // 4. Effective Townsend Coefficient (full range + inset on 90 - 250 Td)
     InsetConfig effInset;
     effInset.enabled = true;
-    effInset.padX1 = 0.34; effInset.padY1 = 0.34;
-    effInset.padX2 = 0.93; effInset.padY2 = 0.81;
+    effInset.padX1 = 0.34; effInset.padY1 = 0.35;
+    effInset.padX2 = 0.76; effInset.padY2 = 0.81;
     effInset.xMin  = 90.0;  effInset.xMax = 250.0;
     effInset.yMin  = -400.0; effInset.yMax = 380.0;
     effInset.title = "Zoom: 90 - 250 Td (Operating Region)";
@@ -405,9 +412,13 @@ int main(int argc, char* argv[]) {
         5
     );
 
-    std::cout << "\nAll six comparison plots (.png and .pdf) generated.\n";
+    std::cout << "\nAll six comparison plots (.png) generated.\n";
 
     app.Run(true);
 
     return 0;
 }
+
+//compiling and plotting
+g++ -std=c++17 -O2 plot_transport.C $(root-config --cflags --libs) -o plot_transport
+./plot_transport
