@@ -402,3 +402,6 @@ int main(int argc, char* argv[]) {
               << " per voltage point.\n";
     return 0;
 }
+
+//compilation
+ g++ -std=c++17 -O2 RPC_Gain_Y.C $(root-config --cflags --libs)     -I$GARFIELD_INSTALL/include -L$GARFIELD_INSTALL/lib -lGarfield     -o RPC_Gain_Y
