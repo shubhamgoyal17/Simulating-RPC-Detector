@@ -168,8 +168,3 @@ int main(int argc, char* argv[]) {
     return 0;
 }
 
-
-
-// compiling and running 
-g++ -std=c++17 -O2 plot_transport.C $(root-config --cflags --libs) -o plot_transport
-./plot_transport
