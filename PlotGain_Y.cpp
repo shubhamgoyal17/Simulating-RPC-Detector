@@ -167,4 +167,5 @@ int main(int argc, char* argv[]) {
     std::cout << "Saved " << baseOut << ".png\n";
     return 0;
 }
-
+//compilation
+g++ -std=c++17 -O2 PlotGain_Y.C $(root-config --cflags --libs) -o PlotGain_Y
