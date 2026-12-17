@@ -1,0 +1,275 @@
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <cmath>
+#include <iomanip>
+
+#include "TCanvas.h"
+#include "TGraphErrors.h"
+#include "TMultiGraph.h"
+#include "TAxis.h"
+#include "TLegend.h"
+#include "TF1.h"
+#include "TStyle.h"
+
+bool LoadGainCSV(const std::string& filename,
+                 double vMin,
+                 double vMax,
+                 bool requirePositive,
+                 std::vector<double>& v,
+                 std::vector<double>& gain,
+                 std::vector<double>& err) {
+    std::ifstream file(filename);
+    if (!file) {
+        std::cerr << "ERROR: Cannot open " << filename << "\n";
+        return false;
+    }
+
+    std::string line;
+    std::getline(file, line); // skip header
+
+    double lastVoltage = 0.0;
+    bool hasLastVoltage = false;
+
+    while (std::getline(file, line)) {
+        if (line.empty()) continue;
+        std::stringstream ss(line);
+        std::string item;
+        std::vector<double> cols;
+
+        while (std::getline(ss, item, ',')) {
+            if (!item.empty()) {
+                cols.push_back(std::stod(item));
+            }
+        }
+
+        // Per-event CSV columns:
+        // 0=Voltage_kV, 1=Egas_Vcm, 2=Event, 3=PrimaryElectrons, 4=FinalElectrons,
+        // 5=EventGain, 6=WeightedGain, 7=GainErr, 8=MeanPrimary, 9=MeanFinal, 10=ValidEvents
+        if (cols.size() >= 11) {
+            const double voltage      = cols[0];
+            const double weightedGain = cols[6];
+            const double gainErr      = cols[7];
+            const double validEvents  = cols[10];
+
+            // Keep only one summary point per distinct voltage step
+            if (hasLastVoltage && std::fabs(voltage - lastVoltage) < 1e-9) {
+                continue;
+            }
+            lastVoltage = voltage;
+            hasLastVoltage = true;
+
+            // Filter to requested voltage range (10.0 to 12.0 kV)
+            if (voltage < vMin - 1e-9 || voltage > vMax + 1e-9) continue;
+            if (validEvents <= 0.0) continue;
+            if (requirePositive && weightedGain <= 0.0) continue;
+
+            v.push_back(voltage);
+            gain.push_back(weightedGain);
+            err.push_back(gainErr);
+        }
+    }
+    return true;
+}
+
+int main(int argc, char* argv[]) {
+
+    // Usage: ./PlotGain_Fit [nEvents] [logY: 0 or 1]
+    // Examples:
+    //   ./PlotGain_Fit 10000    -> linear Y plot with weighted exponential fit ("QR")
+    //   ./PlotGain_Fit 10000 1  -> log10 Y plot with weighted straight-line fit ("QR")
+    int nEvents = 10000;
+    bool useLogY = false;
+
+    if (argc > 1) {
+        nEvents = std::stoi(argv[1]);
+        if (nEvents <= 0) {
+            std::cerr << "ERROR: nEvents must be positive.\n";
+            return 1;
+        }
+    }
+    if (argc > 2) {
+        useLogY = (std::stoi(argv[2]) != 0);
+    }
+
+    // Match the fileTag and particle prefix used in your simulation script:
+    //   Muon:   prefix = ""      (GainVsVoltage_Standard_N...)
+    //   Fe-55:  prefix = "Fe55_" (GainVsVoltage_Fe55_Standard_N...)
+    const std::string prefix   = "";
+    const std::string fileTag  = "_cap2p15e9";
+    const std::string countTag = "_N" + std::to_string(nEvents) + fileTag;
+
+    const double vMin = 10.0;
+    const double vMax = 12.0;
+
+    struct Series {
+        std::string name;
+        std::string legendLabel;
+        int color;
+        int marker;
+    };
+
+    const std::vector<Series> seriesList = {
+        {"Standard", "Standard",   kBlue + 1,  20},
+        {"CO2_10",   "CO_{2} 10%", kRed + 1,   25},
+        {"CO2_15",   "CO_{2} 15%", kGreen + 2, 26}
+    };
+
+    gStyle->SetOptStat(0);
+    gStyle->SetOptFit(0);
+    gStyle->SetEndErrorSize(5);
+
+    const std::string canvasTitle = useLogY
+        ? "RPC Gain vs Voltage (10-12 kV Log10 Linear Fit)"
+        : "RPC Gain vs Voltage (10-12 kV Exponential Fit)";
+    TCanvas* c1 = new TCanvas("c1", canvasTitle.c_str(), 1200, 720);
+    c1->SetLeftMargin(0.12);
+    c1->SetRightMargin(0.04);
+    c1->SetBottomMargin(0.12);
+    c1->SetTopMargin(0.10);
+    c1->SetGridx();
+    c1->SetGridy();
+    c1->SetTickx(1);
+    c1->SetTicky(1);
+
+    TMultiGraph* mg = new TMultiGraph();
+    const std::string yTitle = useLogY ? "log_{10}(Mean Avalanche Gain)" : "Mean Avalanche Gain";
+    const std::string plotTitle =
+        "Gain vs. Voltage (10-12 kV, N = " + std::to_string(nEvents)
+        + ");Applied Voltage (kV);" + yTitle;
+    mg->SetTitle(plotTitle.c_str());
+
+    TLegend* leg = new TLegend(0.14, 0.60, 0.52, 0.88);
+    leg->SetBorderSize(1);
+    leg->SetFillColor(0);
+    leg->SetFillStyle(1001);
+    leg->SetTextSize(0.027);
+    leg->SetMargin(0.25);
+
+    std::cout << (useLogY
+        ? "\n=== Weighted log10 Straight-Line Fit Results (10.0 - 12.0 kV, QR) ===\n"
+        : "\n=== Weighted Exponential Fit Results (10.0 - 12.0 kV, QR) ===\n");
+
+    int plottedSeries = 0;
+    for (const auto& s : seriesList) {
+        const std::string csvFile = "GainVsVoltage_" + prefix + s.name + countTag + ".csv";
+        std::vector<double> v, gain, err;
+
+        // Exponential and log10 fits both need positive gain values for initial estimates
+        if (!LoadGainCSV(csvFile, vMin, vMax, true, v, gain, err)) {
+            return 1;
+        }
+        if (v.size() < 2) {
+            std::cerr << "WARNING: Fewer than 2 valid points in 10-12 kV for " << csvFile << "\n";
+            continue;
+        }
+
+        // Initial exponential/log estimates from first and last valid points
+        const double dv = v.back() - v.front();
+        const double bInit = (dv > 0.0) ? (std::log(gain.back() / gain.front()) / dv) : 7.0;
+        const double aInit = gain.front() * std::exp(-bInit * (v.front() - vMin));
+
+        if (useLogY) {
+            // Transform to log10(G) and propagate error d(log10 G) = dG / (G ln 10)
+            const double ln10 = std::log(10.0);
+            for (size_t i = 0; i < gain.size(); ++i) {
+                err[i]  = err[i] / (gain[i] * ln10);
+                gain[i] = std::log10(gain[i]);
+            }
+        }
+
+        TGraphErrors* gr = new TGraphErrors(
+            static_cast<int>(v.size()), v.data(), gain.data(), nullptr, err.data()
+        );
+        gr->SetLineColor(s.color);
+        gr->SetMarkerColor(s.color);
+        gr->SetMarkerStyle(s.marker);
+        gr->SetMarkerSize(1.0);
+        gr->SetLineWidth(1);
+
+        const std::string fitName = "fit_" + s.name;
+        TF1* fit = nullptr;
+
+        if (useLogY) {
+            fit = new TF1(fitName.c_str(), "pol1", vMin, vMax);
+        } else {
+            // Shifted exponential A * exp(b * (V - 10)) for numerical stability
+            fit = new TF1(fitName.c_str(), "[0]*exp([1]*(x - 10.0))", vMin, vMax);
+            fit->SetParameters(aInit, bInit);
+            fit->SetParNames("A_at_10kV", "b_per_kV");
+        }
+
+        fit->SetLineColor(s.color);
+        fit->SetLineStyle(2);
+        fit->SetLineWidth(2);
+        fit->SetNpx(100);       // smooth curve sampling in the steep region
+        fit->SetLineColor(s.color);
+        fit->SetLineStyle(1);    // solid line (or 7 for clean long dashes)
+        fit->SetLineWidth(2);
+
+        // Weighted fit using error bars in both modes: "Q" = quiet, "R" = use range [vMin, vMax]
+        gr->Fit(fit, "QR");
+
+        const double p0   = fit->GetParameter(0);
+        const double p1   = fit->GetParameter(1);
+        const double e0   = fit->GetParError(0);
+        const double e1   = fit->GetParError(1);
+        const double chi2 = fit->GetChisquare();
+        const int ndf     = fit->GetNDF();
+
+        if (useLogY) {
+            std::cout << std::left << std::setw(10) << s.name
+                      << " | p0 = " << std::scientific << std::setprecision(3) << p0 << " +/- " << e0
+                      << " | p1 = " << p1 << " +/- " << e1
+                      << " | chi2/NDF = " << std::fixed << std::setprecision(2) << chi2 << "/" << ndf
+                      << "\n";
+        } else {
+            std::cout << std::left << std::setw(10) << s.name
+                      << " | A(10 kV) = " << std::scientific << std::setprecision(3) << p0 << " +/- " << e0
+                      << " | b = " << std::fixed << std::setprecision(3) << p1 << " +/- " << e1 << " kV^-1"
+                      << " | chi2/NDF = " << std::setprecision(2) << chi2 << "/" << ndf
+                      << "\n";
+        }
+
+        mg->Add(gr, "PE");
+
+        std::ostringstream entry;
+        if (useLogY) {
+            entry << s.legendLabel << ": log_{10}G = (" << std::setprecision(2) << std::fixed
+                  << p1 << ")V + (" << p0 << ")";
+        } else {
+            entry << s.legendLabel << ": G = (" << std::setprecision(2) << std::scientific
+                  << p0 << ") e^{" << std::fixed << std::setprecision(2) << p1 << "(V-10)}";
+        }
+        leg->AddEntry(gr, entry.str().c_str(), "lpe");
+        leg->AddEntry(fit, useLogY ? (s.legendLabel + " linear fit").c_str()
+                                   : (s.legendLabel + " exp fit").c_str(), "l");
+        ++plottedSeries;
+    }
+
+    if (plottedSeries == 0) {
+        std::cerr << "ERROR: None of the CSV files had enough valid points in 10-12 kV.\n";
+        return 1;
+    }
+
+    mg->Draw("A");
+    mg->GetXaxis()->SetLimits(vMin - 0.1, vMax + 0.1);
+    mg->GetXaxis()->SetTitleSize(0.044);
+    mg->GetXaxis()->SetLabelSize(0.038);
+    mg->GetYaxis()->SetTitleSize(0.044);
+    mg->GetYaxis()->SetLabelSize(0.038);
+    mg->GetYaxis()->SetTitleOffset(1.25);
+
+    leg->Draw();
+    c1->Update();
+
+    const std::string baseOut =
+        "rpc_gain_fit_10to12kV_" + prefix + "N" + std::to_string(nEvents)
+        + fileTag + (useLogY ? "_log10" : "_exp");
+    c1->SaveAs((baseOut + ".png").c_str());
+
+    std::cout << "\nSaved " << baseOut << ".png\n";
+    return 0;
+}
